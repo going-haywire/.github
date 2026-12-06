@@ -108,6 +108,11 @@ scripts/library-settings.sh going-haywire/haybale-<name> --apply   # does it
 
 It is safe to run again: a ruleset of the same name is replaced by the file's version.
 
+Another repository of the organisation that is not a library (one with CI of its own, such as
+`haywire-audiocore`) gets the same merge settings and rulesets on purpose with `--not-a-library`:
+its *PR gate* requires the checks of its own `ci.yml` (those that passed in its latest successful
+run on the default branch, or those named with `--check <name>`), and it gets no intake labels.
+
 | Ruleset | Holds |
 |---|---|
 | *Permanent refs* | The default branch is never deleted or force-pushed. No bypass. |

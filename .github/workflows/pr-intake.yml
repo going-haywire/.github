@@ -67,10 +67,10 @@ jobs:
           # Bots (Dependabot) need no introduction; the maintainer reviews their PRs anyway.
           case "$AUTHOR" in *'[bot]') label=false ;; esac
           if [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; then
-            done=$(gh api "repos/$GH_REPO/commits/$SHA/statuses" --paginate \
+            labelled=$(gh api "repos/$GH_REPO/commits/$SHA/statuses" --paginate \
               --jq '[.[] | select(.context == "intake" and .state != "pending")] | length' \
               | awk '{ n += $1 } END { print n + 0 }')
-            [ "$done" != "0" ] && label=false
+            [ "$labelled" != "0" ] && label=false
           fi
           # A private org member arrives as CONTRIBUTOR: ask for the author's permission.
           # A failed lookup counts as an outsider.
@@ -107,7 +107,7 @@ jobs:
           WRITER: ${{ steps.mode.outputs.writer }}
         run: |
           paths='^(CLAUDE\.md|AGENTS\.md|\.mcp\.json|t3\.json|\.claude/|\.github/)'
-          listed='`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `t3.json`, `.claude/`, `.github/`'
+          listed="\`CLAUDE.md\`, \`AGENTS.md\`, \`.mcp.json\`, \`t3.json\`, \`.claude/\`, \`.github/\`"
           # An author who cannot write to the repository: also what agents read or run (the
           # docs, the scripts) and the dependencies.
           if [ "$WRITER" != true ]; then

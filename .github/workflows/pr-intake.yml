@@ -1,14 +1,25 @@
-# Labels and welcomes a library's pull requests (CONTRIBUTING.md):
+# Labels and welcomes a library's pull requests, and holds the merge while a label is on
+# (CONTRIBUTING.md):
 # - `needs introduction`: the author cannot write to the repository and has no
 #   introduction labelled `introduction accepted` in core (going-haywire/haywire), where
 #   introductions for every repository live. Removed again on a later run once accepted.
 # - `agent files`: the pull request changes files that steer agents or CI; the maintainer
-#   reads them line by line and removes the label.
+#   reads them line by line and removes the label. For an author who cannot write to the
+#   repository the list is wider: also the library's docs, scripts and dependencies.
+# - The commit status `intake` on the pull request's head: `failure` while either label is
+#   on, `success` once both are off. The library's PR gate requires it, so a held pull
+#   request cannot merge from the GitHub page either. It is a commit status written to the
+#   head's commit, so that a job's success means intake ran, not that nothing holds the
+#   merge. A fork can write neither a status nor this file. When intake cannot run, the
+#   status is missing or stays `pending`, and the merge waits.
 #
-# Called from a library's pr-intake.yml on pull_request_target, which grants
-# `issues: write` and `pull-requests: write`. It never checks out or runs the pull
-# request's code: it reads metadata and the list of changed paths through the API. Values
-# from the event reach the shell only through environment variables.
+# Called from a library's pr-intake.yml on pull_request_target (types opened, reopened,
+# synchronize, ready_for_review, labeled, unlabeled), which grants `contents: read`,
+# `issues: write`, `pull-requests: write` and `statuses: write`. It never checks out or runs
+# the pull request's code: it reads metadata and the list of changed paths through the API.
+# Values from the event reach the shell only through environment variables. A label this
+# workflow sets or removes with its own token starts no new run, so the job sets the status
+# itself after its label changes.
 name: PR intake
 
 on:
@@ -19,27 +30,62 @@ permissions: {}
 jobs:
   pull-request:
     name: label the pull request
-    # Bots (Dependabot) need no introduction; the maintainer reviews their PRs anyway.
-    if: github.event_name == 'pull_request_target' && !endsWith(github.event.pull_request.user.login, '[bot]')
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-24.04
+    # One run per pull request at a time, so a later run reads the labels an earlier one set.
+    concurrency:
+      group: pr-intake-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
       pull-requests: write
+      statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       NUMBER: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      ACTION: ${{ github.event.action }}
       AUTHOR: ${{ github.event.pull_request.user.login }}
       ASSOCIATION: ${{ github.event.pull_request.author_association }}
       INTRODUCTIONS: going-haywire/haywire
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Hold the merge while intake runs
+        run: |
+          gh api "repos/$GH_REPO/statuses/$SHA" -f state=pending -f context=intake \
+            -f description="Intake is reading the pull request" -f target_url="$RUN_URL" >/dev/null
+
+      # A label added or removed by hand only rechecks the status: labelling again would put
+      # back a label the maintainer just removed. Unless no run has labelled this commit yet
+      # (a run waiting behind another is replaced by the next one, which may be this one).
+      - name: Label or recheck
+        id: mode
+        run: |
+          label=true
+          # Bots (Dependabot) need no introduction; the maintainer reviews their PRs anyway.
+          case "$AUTHOR" in *'[bot]') label=false ;; esac
+          if [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; then
+            done=$(gh api "repos/$GH_REPO/commits/$SHA/statuses" --paginate \
+              --jq '[.[] | select(.context == "intake" and .state != "pending")] | length' \
+              | awk '{ n += $1 } END { print n + 0 }')
+            [ "$done" != "0" ] && label=false
+          fi
+          # A private org member arrives as CONTRIBUTOR: ask for the author's permission.
+          # A failed lookup counts as an outsider.
+          permission=$(gh api "repos/$GH_REPO/collaborators/$AUTHOR/permission" --jq .role_name || true)
+          case "$permission" in admin | maintain | write) writer=true ;; *) writer=false ;; esac
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+          echo "writer=$writer" >> "$GITHUB_OUTPUT"
+
       - name: Introduction
+        if: steps.mode.outputs.label == 'true'
+        env:
+          WRITER: ${{ steps.mode.outputs.writer }}
         run: |
           case "$ASSOCIATION" in OWNER | MEMBER | COLLABORATOR) exit 0 ;; esac
-          # A private org member arrives as CONTRIBUTOR: ask for the author's permission.
-          permission=$(gh api "repos/$GH_REPO/collaborators/$AUTHOR/permission" --jq .role_name || true)
-          case "$permission" in admin | maintain | write) exit 0 ;; esac
+          [ "$WRITER" = true ] && exit 0
           accepted=$(gh issue list --repo "$INTRODUCTIONS" --author "$AUTHOR" \
             --label "introduction accepted" --state all --limit 1 --json number --jq length)
           if [ "$accepted" != "0" ]; then
@@ -56,12 +102,36 @@ jobs:
           fi
 
       - name: Agent files
+        if: steps.mode.outputs.label == 'true'
+        env:
+          WRITER: ${{ steps.mode.outputs.writer }}
         run: |
-          changed=$(gh pr diff "$NUMBER" --name-only)
-          echo "$changed" | grep -qE '^(CLAUDE\.md|AGENTS\.md|\.mcp\.json|t3\.json|\.claude/|\.github/)' || exit 0
+          paths='^(CLAUDE\.md|AGENTS\.md|\.mcp\.json|t3\.json|\.claude/|\.github/)'
+          listed='`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `t3.json`, `.claude/`, `.github/`'
+          # An author who cannot write to the repository: also what agents read or run (the
+          # docs, the scripts) and the dependencies.
+          if [ "$WRITER" != true ]; then
+            paths='^(CLAUDE\.md|AGENTS\.md|\.mcp\.json|t3\.json|\.claude/|\.github/|docs/|scripts/|pyproject\.toml$|uv\.lock$)'
+            listed="$listed, \`docs/\`, \`scripts/\`, \`pyproject.toml\`, \`uv.lock\`"
+          fi
+          # The files API, not `gh pr diff`: the diff refuses a PR over 300 files.
+          changed=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/files" --jq '.[].filename')
+          echo "$changed" | grep -qE "$paths" || exit 0
           gh pr edit "$NUMBER" --add-label "agent files"
           marker="<!-- pr-intake:agent-files -->"
           if ! gh pr view "$NUMBER" --json comments --jq '.comments[].body' | grep -qF "$marker"; then
             gh pr comment "$NUMBER" --body "$marker
-          Thanks! This pull request changes files that steer AI agents or CI (\`CLAUDE.md\`, \`AGENTS.md\`, \`.mcp.json\`, \`t3.json\`, \`.claude/\`, \`.github/\`), so the maintainer reads those lines one by one before merging; the \`agent files\` label stays until then."
+          Thanks! This pull request changes files that steer AI agents or CI ($listed), so the maintainer reads those lines one by one before merging; the \`agent files\` label stays until then."
           fi
+
+      - name: Set the intake status
+        run: |
+          held=$(gh pr view "$NUMBER" --json labels \
+            --jq '[.labels[].name | select(. == "needs introduction" or . == "agent files")] | join(", ")')
+          if [ -n "$held" ]; then
+            state=failure description="Held until the maintainer removes: $held"
+          else
+            state=success description="No intake label"
+          fi
+          gh api "repos/$GH_REPO/statuses/$SHA" -f state="$state" -f context=intake \
+            -f description="$description" -f target_url="$RUN_URL" >/dev/null

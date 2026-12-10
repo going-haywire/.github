@@ -15,7 +15,7 @@ lives there, and the libraries' default issue templates link to it.
 | `.github/pull_request_template.md` | Default pull request template | every repository |
 | `.github/ISSUE_TEMPLATE/` | Default issue templates, linking to core's introduction form | library repositories |
 | `.github/workflows/library-ci.yml` | Reusable CI for a library: its tests against core `master`, and again at its dependency floors (*The floors job*) | each library's `ci.yml` and `nightly.yml` |
-| `.github/workflows/pr-intake.yml` | Reusable intake: labels a pull request from its metadata | each library's `pr-intake.yml` |
+| `.github/workflows/pr-intake.yml` | Reusable intake: labels a pull request from its metadata and sets the status `intake`, which fails while `needs introduction` or `agent files` is on | each library's `pr-intake.yml` |
 | `.github/workflows/lint.yml` | This repository's own check: actionlint on the workflows, shellcheck on the scripts | this repository |
 | `workflow-templates/` | A library's CI callers (`ci.yml`, `nightly.yml`, `pr-intake.yml`) and its `dependabot.yml`. GitHub offers the callers under *Actions → New workflow*; core's `haywire init --org-files` writes all four into a library that lacks them, pinned to this repository's latest release | every library repository, once |
 | `rulesets/library/`, `scripts/library-settings.sh` | A library's rulesets (*Permanent refs*, *Release tags*, *PR gate*) and the script that applies them, the merge settings and the intake's labels | the owner, once per library repository |
@@ -36,6 +36,11 @@ jobs:
 
 A change here reaches a library only when that library moves its pin, in a pull request
 where its own CI runs the new version first.
+
+From v2.0.0 the intake needs more from its caller: the types `labeled` and `unlabeled`, and
+`statuses: write` (`workflow-templates/pr-intake.yml`). A caller that moves its pin without
+them fails at startup, which leaves no sign on the pull request: change the caller in the same
+pull request as the pin.
 
 ### `library-ci.yml`'s inputs
 

@@ -22,6 +22,7 @@
         "required_status_checks": [
           { "context": "ci / lint", "integration_id": 15368 },
           { "context": "ci / tests (ubuntu-24.04)", "integration_id": 15368 }
+          { "context": "intake", "integration_id": 15368 }
         ]
       }
     }

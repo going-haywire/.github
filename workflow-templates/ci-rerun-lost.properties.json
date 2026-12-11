@@ -1,0 +1,11 @@
+{
+  "name": "Haywire library: rerun lost macOS jobs",
+  "description": "Reruns, once, the macOS jobs of a pull request's CI run that GitHub found no runner for, through the org's reusable workflow.",
+  "iconName": "octicon sync",
+  "categories": [
+    "Python"
+  ],
+  "filePatterns": [
+    "pyproject.toml$"
+  ]
+}

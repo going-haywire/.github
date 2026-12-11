@@ -16,8 +16,9 @@ lives there, and the libraries' default issue templates link to it.
 | `.github/ISSUE_TEMPLATE/` | Default issue templates, linking to core's introduction form | library repositories |
 | `.github/workflows/library-ci.yml` | Reusable CI for a library: its tests against core `master`, and again at its dependency floors (*The floors job*) | each library's `ci.yml` and `nightly.yml` |
 | `.github/workflows/pr-intake.yml` | Reusable intake: labels a pull request from its metadata and sets the status `intake`, which fails while `needs introduction` or `agent files` is on | each library's `pr-intake.yml` |
+| `.github/workflows/ci-rerun-lost.yml` | Reusable rerun: reruns, once, the macOS jobs of a pull request's CI run that GitHub found no runner for, with core's `scripts/rerun_lost_jobs.py` at a pinned core commit (*Lost macOS jobs*) | each library's `ci-rerun-lost.yml` |
 | `.github/workflows/lint.yml` | This repository's own check: actionlint on the workflows, shellcheck on the scripts | this repository |
-| `workflow-templates/` | A library's CI callers (`ci.yml`, `nightly.yml`, `pr-intake.yml`) and its `dependabot.yml`. GitHub offers the callers under *Actions → New workflow*; core's `haywire init --org-files` writes all four into a library that lacks them, pinned to this repository's latest release | every library repository, once |
+| `workflow-templates/` | A library's CI callers (`ci.yml`, `nightly.yml`, `pr-intake.yml`, `ci-rerun-lost.yml`) and its `dependabot.yml`. GitHub offers the callers under *Actions → New workflow*; core's `haywire init --org-files` writes each one a library lacks, pinned to this repository's latest release | every library repository, once |
 | `rulesets/library/`, `scripts/library-settings.sh` | A library's rulesets (*Permanent refs*, *Release tags*, *PR gate*) and the script that applies them, the merge settings and the intake's labels | the owner, once per library repository |
 
 ## Calling a reusable workflow
@@ -90,6 +91,24 @@ git switch main && git pull --ff-only
 git tag -a vX.Y.Z -m vX.Y.Z
 git push origin vX.Y.Z
 ```
+
+### Lost macOS jobs
+
+With no macOS runner free, GitHub cancels a job after 15 minutes without a step, annotated "The
+job was not acquired by Runner of type hosted even after multiple attempts" (core's #454), and
+the pull request waits for a person to rerun it. A library's `ci-rerun-lost.yml` (on
+`workflow_run`, after `CI`) calls `ci-rerun-lost.yml` here, which reruns the run's failed jobs
+once when all of these hold: the run is a pull request's, in its first attempt; every job that
+did not pass is a lost macOS job (cancelled, no step, that annotation); no newer CI run exists
+for the branch. A job that ran and failed, or a job lost a second time, waits for a person:
+`gh run rerun <id> --failed`.
+
+The decision is core's
+[`scripts/rerun_lost_jobs.py`](https://github.com/going-haywire/haywire/blob/master/scripts/rerun_lost_jobs.py),
+which core's own `ci-rerun-lost.yml` runs and core's tests cover. The workflow checks it out at a
+pinned core commit, so a change to it reaches the libraries when that pin moves, in a release
+here. The caller grants `actions: write` (to rerun), `checks: read` (the annotations) and
+`contents: read` (the checkout), and nothing else.
 
 ## A library repository's files
 

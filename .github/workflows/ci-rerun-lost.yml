@@ -1,0 +1,56 @@
+# Reusable: reruns, once, the macOS jobs of a library's pull request CI run that GitHub lost.
+# With no macOS runner free, GitHub cancels a job after 15 minutes without a step, annotated
+# "The job was not acquired by Runner of type hosted even after multiple attempts" (core's
+# #454). The library's merge guard wants a passed macOS check, so a lost job blocks the merge
+# until a person reruns it. Called by a library's ci-rerun-lost.yml on workflow_run.
+#
+# The decision is core's scripts/rerun_lost_jobs.py, the one core's own ci-rerun-lost.yml
+# runs, at the core commit pinned below; its tests live beside it in core. It reruns only
+# when the run is in its first attempt, every job that did not pass is a lost macOS job
+# (cancelled, no step, the annotation above) and no newer CI run exists for the branch.
+# A job that ran and failed leaves the run to a person.
+#
+# Holds the right to rerun jobs: it checks out core at a pinned commit, never the library or
+# the pull request's code, and reads the run's jobs and annotations through the API as data.
+# Only the run's numeric id reaches the shell, through an environment variable (core's
+# ADR 0080). The caller runs from its default branch's copy, as every workflow_run does.
+name: Rerun lost macOS jobs
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: rerun lost macOS jobs
+    # Only a pull request's ready run has macOS jobs; a lost job makes the run fail. The
+    # script checks the attempt again, from the API, before it reruns anything.
+    if: >
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.run_attempt == 1
+      && contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # rerun the failed jobs
+      checks: read # the jobs' annotations
+      contents: read # check out core's script
+    steps:
+      # The script as core last changed it (#455). A change to it reaches the libraries when
+      # this pin moves, in a release of this repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: going-haywire/haywire
+          ref: d39c2fea2d32dc40d6b4f0dc41648892127b27c7
+          path: haywire-repo
+          persist-credentials: false
+          sparse-checkout: scripts/rerun_lost_jobs.py
+          sparse-checkout-cone-mode: false
+      - name: Rerun the lost jobs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 haywire-repo/scripts/rerun_lost_jobs.py "$REPO" "$RUN_ID"
